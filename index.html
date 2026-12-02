@@ -73,9 +73,7 @@ button:disabled{opacity:.6;cursor:default}
     function esc(t){return t.replace(/<\/script/gi,'<\\/script');}
     html=html.replace(/<head>/i,'<head>'+shim)
       .replace(/<link[^>]*href="dash\.css"[^>]*>/i,function(){return '<style>'+F['dash.css']+'</style>';})
-      .replace(/<script src="bi\.js"><\/script>/i,function(){return '<script>'+esc(F['bi.js'])+'<\/script>';})
-      .replace(/<script src="prod\.js"><\/script>/i,function(){return '<script>'+esc(F['prod.js']||'')+'<\/script>';})
-      .replace(/<script src="chat\.js"><\/script>/i,function(){return '<script>'+esc(F['chat.js'])+'<\/script>';})
+      .replace(/<script src="([\w.-]+\.js)"><\/script>/gi,function(a,n){return '<script>'+esc(F[n]||'')+'<\/script>';})
       .replace(/data-src="pos\.html"/i,function(){return 'data-src="'+posUrl+'"';});
     document.open(); document.write(html); document.close();
   }
