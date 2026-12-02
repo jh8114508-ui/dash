@@ -47,7 +47,16 @@ button:disabled{opacity:.6;cursor:default}
       return crypto.subtle.deriveBits({name:'PBKDF2',salt:salt,iterations:200000,hash:'SHA-256'},k,512);
     }).then(function(bits){return new Uint8Array(bits);});
   }
-  function open(km,bin){
+  function parse(ab){ var u=new Uint8Array(ab);
+    if(String.fromCharCode.apply(null,u.subarray(0,5))!=='DASH1') throw new Error('bad');
+    return {salt:u.slice(5,21),iv:u.slice(21,37),mac:u.slice(37,69),ct:u.slice(69)}; }
+  function open(km,bin){ return openText(km,bin).then(function(t){return t==null?null:JSON.parse(t);}); }
+  // (12/2) 따로 둔 큰 데이터(plx.bin 등): 같은 키로 필요할 때만 받아 풂 — 손익상세 비용 계정
+  window.__LZ=function(k){ var n=k.replace(/^data\//,'').replace(/\.json$/,'.bin');
+    return fetch(n,{cache:'no-cache'}).then(function(r){if(!r.ok)throw new Error(n+' '+r.status);return r.arrayBuffer();})
+      .then(function(ab){return openText(window.__DK,parse(ab));})
+      .then(function(t){return t==null?new Response('',{status:403}):new Response(t,{status:200,headers:{'Content-Type':'application/json'}});}); };
+  function openText(km,bin){
     var ivct=new Uint8Array(16+bin.ct.length); ivct.set(bin.iv,0); ivct.set(bin.ct,16);
     return crypto.subtle.importKey('raw',km.slice(32,64),{name:'HMAC',hash:'SHA-256'},false,['verify']).then(function(mk){
       return crypto.subtle.verify('HMAC',mk,bin.mac,ivct);
@@ -58,7 +67,7 @@ button:disabled{opacity:.6;cursor:default}
       }).then(function(gz){
         if(typeof DecompressionStream==='undefined') throw new Error('nods');
         return new Response(new Blob([gz]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
-      }).then(function(t){return JSON.parse(t);});
+      });
     });
   }
   function show(b){
@@ -67,7 +76,7 @@ button:disabled{opacity:.6;cursor:default}
     var data={}; for(var k in F) if(k.indexOf('data/')===0) data[k]=F[k];
     window.__DF=data;
     var shim='<script>(function(){var F=window.__DF||{},of=window.fetch;window.fetch=function(u,o){var s=String(u).replace(/^\\.?\\//,"");'+
-      'if(s.indexOf("data/")===0){var k=s.split("?")[0];return Promise.resolve(F[k]!=null?new Response(F[k],{status:200,headers:{"Content-Type":"application/json"}}):new Response("",{status:404}));}'+
+      'if(s.indexOf("data/")===0){var k=s.split("?")[0];if(F[k]==null&&window.__LZ)return window.__LZ(k);return Promise.resolve(F[k]!=null?new Response(F[k],{status:200,headers:{"Content-Type":"application/json"}}):new Response("",{status:404}));}'+
       'if(s.indexOf("api/logout")===0){try{localStorage.removeItem("'+KEY+'");}catch(e){}return Promise.resolve(new Response("{\\"ok\\":true}"));}'+
       'return of.apply(this,arguments);};})();<\/script>';
     function esc(t){return t.replace(/<\/script/gi,'<\\/script');}
@@ -79,7 +88,7 @@ button:disabled{opacity:.6;cursor:default}
   }
   function unlock(km,keep){
     return getBin().then(function(bin){return open(km,bin);}).then(function(b){
-      if(!b) return false;
+      if(!b) return false; window.__DK=km;
       try{localStorage.removeItem(FAIL); if(keep) localStorage.setItem(KEY,JSON.stringify({k:b64(km),p:PW0?b64(new TextEncoder().encode(PW0)):'',exp:Date.now()+DAYS*864e5}));}catch(e){}
       show(b); return true;
     });
