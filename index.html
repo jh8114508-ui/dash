@@ -21,14 +21,14 @@ button:disabled{opacity:.6;cursor:default}
   <div class="mk"><i></i><div><h1>전사 통합 대시보드</h1><div class="sub">GS 5기 해커톤 · 승인된 인원만 접속</div></div></div>
   <label for="pw">접속 비밀번호</label>
   <input id="pw" type="password" autocapitalize="off" autocorrect="off" spellcheck="false" autofocus>
-  <div class="kp"><input type="checkbox" id="keep" checked><label for="keep" style="font-weight:600">이 기기에서 7일 동안 로그인 유지</label></div>
+  <div class="kp"><input type="checkbox" id="keep" checked><label for="keep" style="font-weight:600">이 기기에서 로그인 유지 (업데이트돼도 바로 열림)</label></div>
   <button type="submit" id="go">들어가기</button>
   <div class="msg" id="msg"></div>
   <div class="ft">해커톤 개발용 가상 데이터</div>
 </form>
 <script>
 (function(){
-  var KEY='dash.k', FAIL='dash.fail', DAYS=7;
+  var KEY='dash.k', FAIL='dash.fail', DAYS=30, PW0='';
   var msg=document.getElementById('msg'), btn=document.getElementById('go');
   function say(t,ok){msg.textContent=t;msg.className='msg'+(ok?' ok':'');}
   function b64(u8){var s='';for(var i=0;i<u8.length;i++)s+=String.fromCharCode(u8[i]);return btoa(s);}
@@ -80,7 +80,7 @@ button:disabled{opacity:.6;cursor:default}
   function unlock(km,keep){
     return getBin().then(function(bin){return open(km,bin);}).then(function(b){
       if(!b) return false;
-      try{localStorage.removeItem(FAIL); if(keep) localStorage.setItem(KEY,JSON.stringify({k:b64(km),exp:Date.now()+DAYS*864e5}));}catch(e){}
+      try{localStorage.removeItem(FAIL); if(keep) localStorage.setItem(KEY,JSON.stringify({k:b64(km),p:PW0?b64(new TextEncoder().encode(PW0)):'',exp:Date.now()+DAYS*864e5}));}catch(e){}
       show(b); return true;
     });
   }
@@ -92,15 +92,22 @@ button:disabled{opacity:.6;cursor:default}
   // 저장된 로그인(7일)
   try{
     var s=JSON.parse(localStorage.getItem(KEY)||'null');
+    // 저장된 키로 먼저 열고, 새 버전(소금값 바뀜)이라 안 열리면 저장된 비번으로 다시 풀어 바로 들어감
     if(s&&s.exp>Date.now()){ say('불러오는 중…',true); btn.disabled=true;
-      unlock(unb64(s.k),false).then(function(ok){if(!ok){localStorage.removeItem(KEY);say('');btn.disabled=false;}}).catch(err);
+      if(s.p){ try{ PW0=new TextDecoder().decode(unb64(s.p)); document.getElementById('pw').value=PW0; }catch(x){} }
+      unlock(unb64(s.k),!!PW0).then(function(ok){
+        if(ok) return true;
+        if(!PW0) return false;
+        say('새 버전으로 여는 중…',true);
+        return getBin().then(function(bin){return derive(PW0,bin.salt);}).then(function(km){return unlock(km,true);});
+      }).then(function(ok){if(!ok){localStorage.removeItem(KEY);say(PW0?'비밀번호가 바뀌었어요. 새 비밀번호를 넣어 주세요.':'');btn.disabled=false;document.getElementById('pw').select();}}).catch(err);
     } else if(s) localStorage.removeItem(KEY);
   }catch(e){}
   getBin().catch(function(){});
   document.getElementById('f').onsubmit=function(e){e.preventDefault();
     var f={n:0,until:0}; try{f=JSON.parse(localStorage.getItem(FAIL)||'{"n":0,"until":0}');}catch(x){}
     if(f.until>Date.now()){say('비밀번호를 여러 번 틀려 '+Math.ceil((f.until-Date.now())/60000)+'분 동안 잠겼어요.');return;}
-    var pw=document.getElementById('pw').value, keep=document.getElementById('keep').checked;
+    var pw=document.getElementById('pw').value, keep=document.getElementById('keep').checked; PW0=pw;
     if(!pw){say('비밀번호를 넣어 주세요.');return;}
     if(!window.crypto||!crypto.subtle){say('https 주소로 열어 주세요.');return;}
     btn.disabled=true; btn.textContent='확인 중…'; say('');
