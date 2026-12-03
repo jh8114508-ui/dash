@@ -60,9 +60,12 @@ button:disabled{opacity:.6;cursor:default}
   function open(km,bin){ return openText(km,bin).then(function(t){return t==null?null:JSON.parse(t);}); }
   // (12/2) 따로 둔 큰 데이터(plx.bin 등): 같은 키로 필요할 때만 받아 풂 — 손익상세 비용 계정
   window.__LZ=function(k){ var n=k.replace(/^data\//,'').replace(/\.json$/,'');
-    return fetchBin(n)
-      .then(function(ab){return openText(window.__DK,parse(ab));})
-      .then(function(t){return t==null?new Response('',{status:403}):new Response(t,{status:200,headers:{'Content-Type':'application/json'}});}); };
+    // (12/3) 화면을 연 뒤 새 버전이 올라오면 plx.bin 소금값이 달라 지금 키로 안 열림 → 비번이 있으면 그 소금값으로 다시 풀고, 없으면 409(새로고침 안내)
+    return fetchBin(n).then(function(ab){ var bin=parse(ab);
+        return openText(window.__DK,bin).then(function(t){
+          if(t!=null||!PW0) return t;
+          return derive(PW0,bin.salt).then(function(km){return openText(km,bin);}); }); })
+      .then(function(t){return t==null?new Response('',{status:409}):new Response(t,{status:200,headers:{'Content-Type':'application/json'}});}); };
   function openText(km,bin){
     var ivct=new Uint8Array(16+bin.ct.length); ivct.set(bin.iv,0); ivct.set(bin.ct,16);
     return crypto.subtle.importKey('raw',km.slice(32,64),{name:'HMAC',hash:'SHA-256'},false,['verify']).then(function(mk){
