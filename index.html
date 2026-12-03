@@ -34,8 +34,15 @@ button:disabled{opacity:.6;cursor:default}
   function b64(u8){var s='';for(var i=0;i<u8.length;i++)s+=String.fromCharCode(u8[i]);return btoa(s);}
   function unb64(s){var b=atob(s),u=new Uint8Array(b.length);for(var i=0;i<b.length;i++)u[i]=b.charCodeAt(i);return u;}
   var binP=null;
+  // (12/3) 큰 .bin 은 <이름>.p1.bin … 조각(static_pack, 업로드 10MB 한도) — <이름>.parts 에 조각 수, 없으면 <이름>.bin 하나
+  function fetchBin(base){ var t='?v='+Date.now();
+    function one(n){ return fetch(n+t,{cache:'no-cache'}).then(function(r){if(!r.ok)throw new Error(n+' '+r.status);return r.arrayBuffer();}); }
+    return fetch(base+'.parts'+t,{cache:'no-cache'}).then(function(r){ return r.ok?r.text():'1'; },function(){ return '1'; }).then(function(s){ var n=parseInt(s,10)||1;
+      if(n<=1) return one(base+'.bin');
+      var ps=[]; for(var i=1;i<=n;i++) ps.push(one(base+'.p'+i+'.bin'));
+      return Promise.all(ps).then(function(a){ var L=0; a.forEach(function(x){L+=x.byteLength;}); var u=new Uint8Array(L), o=0; a.forEach(function(x){u.set(new Uint8Array(x),o); o+=x.byteLength;}); return u.buffer; }); }); }
   function getBin(){
-    if(!binP) binP=fetch('dash.bin',{cache:'no-cache'}).then(function(r){if(!r.ok)throw new Error('bin '+r.status);return r.arrayBuffer();}).then(function(ab){
+    if(!binP) binP=fetchBin('dash').then(function(ab){
       var u=new Uint8Array(ab);
       if(String.fromCharCode.apply(null,u.subarray(0,5))!=='DASH1') throw new Error('bad');
       return {salt:u.slice(5,21),iv:u.slice(21,37),mac:u.slice(37,69),ct:u.slice(69),macIn:u.slice(21)};
@@ -52,8 +59,8 @@ button:disabled{opacity:.6;cursor:default}
     return {salt:u.slice(5,21),iv:u.slice(21,37),mac:u.slice(37,69),ct:u.slice(69)}; }
   function open(km,bin){ return openText(km,bin).then(function(t){return t==null?null:JSON.parse(t);}); }
   // (12/2) 따로 둔 큰 데이터(plx.bin 등): 같은 키로 필요할 때만 받아 풂 — 손익상세 비용 계정
-  window.__LZ=function(k){ var n=k.replace(/^data\//,'').replace(/\.json$/,'.bin');
-    return fetch(n,{cache:'no-cache'}).then(function(r){if(!r.ok)throw new Error(n+' '+r.status);return r.arrayBuffer();})
+  window.__LZ=function(k){ var n=k.replace(/^data\//,'').replace(/\.json$/,'');
+    return fetchBin(n)
       .then(function(ab){return openText(window.__DK,parse(ab));})
       .then(function(t){return t==null?new Response('',{status:403}):new Response(t,{status:200,headers:{'Content-Type':'application/json'}});}); };
   function openText(km,bin){
