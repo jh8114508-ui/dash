@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>오리온 통합 대시보드 v2</title>
+<style>
+*{box-sizing:border-box}body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#f2f4f7;font-family:"NanumSquareOTF","NanumSquare","Pretendard","Malgun Gothic",sans-serif;color:#16181d}
+.box{width:min(360px,92vw);background:#fff;border:1px solid #e5e8ec;border-radius:14px;box-shadow:0 6px 24px rgba(20,30,50,.08);padding:30px 26px}
+.mk{display:flex;gap:11px;align-items:center;margin-bottom:22px}.mk i{width:7px;height:34px;background:#12161c;border-radius:1px}
+h1{font-size:19px;margin:0;font-weight:800;letter-spacing:-.4px}.sub{font-size:11.5px;color:#8b93a1;margin-top:3px}
+label{font-size:12px;font-weight:800;color:#515966}
+input[type=password]{width:100%;margin-top:6px;font-size:20px;letter-spacing:3px;padding:11px 12px;border:1px solid #d5dae1;border-radius:9px;outline:none;text-align:center}
+input[type=password]:focus{border-color:#1F4E79}
+.kp{display:flex;gap:6px;align-items:center;margin:12px 0 16px;font-size:12px;color:#515966}
+button{width:100%;padding:12px;border:0;border-radius:9px;background:#1F4E79;color:#fff;font-size:14px;font-weight:800;cursor:pointer}
+button:disabled{opacity:.6;cursor:default}
+.msg{min-height:18px;margin-top:10px;font-size:12px;color:#C0392B;text-align:center}
+.msg.ok{color:#515966}
+.ft{margin-top:14px;font-size:11px;color:#b6bcc7;text-align:center}
+</style></head><body>
+<form class="box" id="f" autocomplete="off">
+  <div class="mk"><i></i><div><h1>전사 통합 대시보드 v2</h1><div class="sub">GS 5기 해커톤 · 승인된 인원만 접속</div></div></div>
+  <label for="pw">접속 비밀번호</label>
+  <input id="pw" type="password" autocapitalize="off" autocorrect="off" spellcheck="false" autofocus>
+  <div class="kp"><input type="checkbox" id="keep" checked><label for="keep" style="font-weight:600">이 기기에서 로그인 유지 (업데이트돼도 바로 열림)</label></div>
+  <button type="submit" id="go">들어가기</button>
+  <div class="msg" id="msg"></div>
+  <div class="ft">해커톤 개발용 가상 데이터</div>
+</form>
+<script>
+(function(){
+  var KEY='dash2.k', FAIL='dash.fail', DAYS=30, PW0='';
+  var RAWP='../';   /* (12/7) v2 공개본(/v2/)은 static_pack 이 '../' 로 바꿈 — Raw 다운받기 원본 묶음(raw/)은 v1 폴더 것을 같이 씀 */
+  var msg=document.getElementById('msg'), btn=document.getElementById('go');
+  function say(t,ok){msg.textContent=t;msg.className='msg'+(ok?' ok':'');}
+  function b64(u8){var s='';for(var i=0;i<u8.length;i++)s+=String.fromCharCode(u8[i]);return btoa(s);}
+  function unb64(s){var b=atob(s),u=new Uint8Array(b.length);for(var i=0;i<b.length;i++)u[i]=b.charCodeAt(i);return u;}
+  var binP=null;
+  // (12/3) 큰 .bin 은 <이름>.p1.bin … 조각(static_pack, 업로드 10MB 한도) — <이름>.parts 에 조각 수, 없으면 <이름>.bin 하나
+  function fetchBin(base){ var t='?v='+Date.now();
+    function one(n){ return fetch(n+t,{cache:'no-cache'}).then(function(r){if(!r.ok)throw new Error(n+' '+r.status);return r.arrayBuffer();}); }
+    return fetch(base+'.parts'+t,{cache:'no-cache'}).then(function(r){ return r.ok?r.text():'1'; },function(){ return '1'; }).then(function(s){ var n=parseInt(s,10)||1;
+      if(n<=1) return one(base+'.bin');
+      var ps=[]; for(var i=1;i<=n;i++) ps.push(one(base+'.p'+i+'.bin'));
+      return Promise.all(ps).then(function(a){ var L=0; a.forEach(function(x){L+=x.byteLength;}); var u=new Uint8Array(L), o=0; a.forEach(function(x){u.set(new Uint8Array(x),o); o+=x.byteLength;}); return u.buffer; }); }); }
+  function getBin(){
+    if(!binP) binP=fetchBin('dash').then(function(ab){
+      var u=new Uint8Array(ab);
+      if(String.fromCharCode.apply(null,u.subarray(0,5))!=='DASH1') throw new Error('bad');
+      return {salt:u.slice(5,21),iv:u.slice(21,37),mac:u.slice(37,69),ct:u.slice(69),macIn:u.slice(21)};
+    });
+    return binP;
+  }
+  function derive(pw,salt){
+    return crypto.subtle.importKey('raw',new TextEncoder().encode(pw),'PBKDF2',false,['deriveBits']).then(function(k){
+      return crypto.subtle.deriveBits({name:'PBKDF2',salt:salt,iterations:200000,hash:'SHA-256'},k,512);
+    }).then(function(bits){return new Uint8Array(bits);});
+  }
+  function parse(ab){ var u=new Uint8Array(ab);
+    if(String.fromCharCode.apply(null,u.subarray(0,5))!=='DASH1') throw new Error('bad');
+    return {salt:u.slice(5,21),iv:u.slice(21,37),mac:u.slice(37,69),ct:u.slice(69)}; }
+  function open(km,bin){ return openText(km,bin).then(function(t){return t==null?null:JSON.parse(t);}); }
+  // (12/2) 따로 둔 큰 데이터(plx.bin 등): 같은 키로 필요할 때만 받아 풂 — 손익상세 비용 계정
+  window.__LZ=function(k){ var n=k.replace(/^data\//,'').replace(/\.json$/,'');
+    // (12/3) 화면을 연 뒤 새 버전이 올라오면 plx.bin 소금값이 달라 지금 키로 안 열림 → 비번이 있으면 그 소금값으로 다시 풀고, 없으면 409(새로고침 안내)
+    return fetchBin((n.indexOf('raw/')===0?RAWP:'')+n).then(function(ab){ var bin=parse(ab);
+        return openText(window.__DK,bin).then(function(t){
+          if(t!=null||!PW0) return t;
+          return derive(PW0,bin.salt).then(function(km){return openText(km,bin);}); }); })
+      .then(function(t){return t==null?new Response('',{status:409}):new Response(t,{status:200,headers:{'Content-Type':'application/json'}});}); };
+  function openText(km,bin){
+    var ivct=new Uint8Array(16+bin.ct.length); ivct.set(bin.iv,0); ivct.set(bin.ct,16);
+    return crypto.subtle.importKey('raw',km.slice(32,64),{name:'HMAC',hash:'SHA-256'},false,['verify']).then(function(mk){
+      return crypto.subtle.verify('HMAC',mk,bin.mac,ivct);
+    }).then(function(ok){
+      if(!ok) return null;
+      return crypto.subtle.importKey('raw',km.slice(0,32),{name:'AES-CBC'},false,['decrypt']).then(function(ek){
+        return crypto.subtle.decrypt({name:'AES-CBC',iv:bin.iv},ek,bin.ct);
+      }).then(function(gz){
+        if(typeof DecompressionStream==='undefined') throw new Error('nods');
+        return new Response(new Blob([gz]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
+      });
+    });
+  }
+  function show(b){
+    var F=b.files, html=F['index.html'];
+    var posUrl=URL.createObjectURL(new Blob([F['pos.html']],{type:'text/html'}));
+    var data={}; for(var k in F) if(k.indexOf('data/')===0) data[k]=F[k];
+    window.__DF=data;
+    var shim='<script>(function(){var F=window.__DF||{},of=window.fetch;window.fetch=function(u,o){var s=String(u).replace(/^\\.?\\//,"");'+
+      'if(s.indexOf("data/")===0){var k=s.split("?")[0];if(F[k]==null&&window.__LZ)return window.__LZ(k);return Promise.resolve(F[k]!=null?new Response(F[k],{status:200,headers:{"Content-Type":"application/json"}}):new Response("",{status:404}));}'+
+      'if(s.indexOf("api/logout")===0){try{localStorage.removeItem("'+KEY+'");}catch(e){}return Promise.resolve(new Response("{\\"ok\\":true}"));}'+
+      'return of.apply(this,arguments);};})();<\/script>';
+    function esc(t){return t.replace(/<\/script/gi,'<\\/script');}
+    html=html.replace(/<head>/i,'<head>'+shim)
+      .replace(/<link[^>]*href="([\w.-]+\.css)"[^>]*>/gi,function(a,n){return F[n]!=null?'<style>'+F[n]+'</style>':a;})   /* (12/7) dash.css 말고 v2.css·v2tbl.css 도 */
+      .replace(/<script src="([\w.-]+\.js)"><\/script>/gi,function(a,n){return '<script>'+esc(F[n]||'')+'<\/script>';})
+      .replace(/data-src="pos\.html"/i,function(){return 'data-src="'+posUrl+'"';});
+    document.open(); document.write(html); document.close();
+  }
+  function unlock(km,keep){
+    return getBin().then(function(bin){return open(km,bin);}).then(function(b){
+      if(!b) return false; window.__DK=km;
+      try{localStorage.removeItem(FAIL); if(keep) localStorage.setItem(KEY,JSON.stringify({k:b64(km),p:PW0?b64(new TextEncoder().encode(PW0)):'',exp:Date.now()+DAYS*864e5}));}catch(e){}
+      show(b); return true;
+    });
+  }
+  function err(e){
+    if(e&&e.message==='nods') say('브라우저가 너무 오래됐어요. 최신 크롬·사파리로 열어 주세요.');
+    else say('데이터를 불러오지 못했어요. 잠시 뒤 다시 시도해 주세요.');
+    btn.disabled=false; btn.textContent='들어가기';
+  }
+  // 저장된 로그인(7일)
+  try{
+    var s=JSON.parse(localStorage.getItem(KEY)||'null');
+    // 저장된 키로 먼저 열고, 새 버전(소금값 바뀜)이라 안 열리면 저장된 비번으로 다시 풀어 바로 들어감
+    if(s&&s.exp>Date.now()){ say('불러오는 중…',true); btn.disabled=true;
+      if(s.p){ try{ PW0=new TextDecoder().decode(unb64(s.p)); document.getElementById('pw').value=PW0; }catch(x){} }
+      unlock(unb64(s.k),!!PW0).then(function(ok){
+        if(ok) return true;
+        if(!PW0) return false;
+        say('새 버전으로 여는 중…',true);
+        return getBin().then(function(bin){return derive(PW0,bin.salt);}).then(function(km){return unlock(km,true);});
+      }).then(function(ok){if(!ok){localStorage.removeItem(KEY);say(PW0?'비밀번호가 바뀌었어요. 새 비밀번호를 넣어 주세요.':'');btn.disabled=false;document.getElementById('pw').select();}}).catch(err);
+    } else if(s) localStorage.removeItem(KEY);
+  }catch(e){}
+  getBin().catch(function(){});
+  document.getElementById('f').onsubmit=function(e){e.preventDefault();
+    var f={n:0,until:0}; try{f=JSON.parse(localStorage.getItem(FAIL)||'{"n":0,"until":0}');}catch(x){}
+    if(f.until>Date.now()){say('비밀번호를 여러 번 틀려 '+Math.ceil((f.until-Date.now())/60000)+'분 동안 잠겼어요.');return;}
+    var pw=document.getElementById('pw').value, keep=document.getElementById('keep').checked; PW0=pw;
+    if(!pw){say('비밀번호를 넣어 주세요.');return;}
+    if(!window.crypto||!crypto.subtle){say('https 주소로 열어 주세요.');return;}
+    btn.disabled=true; btn.textContent='확인 중…'; say('');
+    getBin().then(function(bin){return derive(pw,bin.salt);}).then(function(km){return unlock(km,keep);}).then(function(ok){
+      if(ok) return;
+      f.n++; if(f.n>=5){f.until=Date.now()+600000;f.n=0;}
+      try{localStorage.setItem(FAIL,JSON.stringify(f));}catch(x){}
+      say(f.until>Date.now()?'비밀번호를 5번 틀려 10분 동안 잠겼어요.':'비밀번호가 맞지 않아요. (남은 시도 '+(5-f.n)+'번)');
+      btn.disabled=false; btn.textContent='들어가기'; document.getElementById('pw').select();
+    }).catch(err);
+  };
+})();
+</script></body></html>
